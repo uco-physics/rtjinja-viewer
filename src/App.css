@@ -111,6 +111,34 @@
   border-bottom: 1px solid var(--border-color);
 }
 
+.context-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+}
+
+.action-btn {
+  background-color: #61dafb;
+  color: #000;
+  border: none;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: bold;
+  transition: opacity 0.2s;
+}
+
+.action-btn:hover {
+  opacity: 0.8;
+}
+
+.action-btn:disabled {
+  background-color: #666;
+  cursor: not-allowed;
+}
+
 .output-content {
   padding: 15px;
   flex: 1;

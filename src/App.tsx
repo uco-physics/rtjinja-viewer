@@ -190,6 +190,45 @@ const defaultContext = `{
   "add_generation_prompt": true
 }`;
 
+const templateLibrary: Record<string, string> = {
+  "Qwen (Custom)": defaultTemplate,
+  "Llama-3": `{{- bos_token }}
+{%- if custom_tools is defined %}
+    {%- set loop_messages = messages %}
+{%- else %}
+    {%- set loop_messages = messages %}
+{%- endif %}
+{%- for message in loop_messages %}
+    {%- if message['role'] == 'system' %}
+        {{- '<|start_header_id|>system<|end_header_id|>\\n\\n' + message['content'] + '<|eot_id|>' }}
+    {%- elif message['role'] == 'user' %}
+        {{- '<|start_header_id|>user<|end_header_id|>\\n\\n' + message['content'] + '<|eot_id|>' }}
+    {%- elif message['role'] == 'assistant' %}
+        {{- '<|start_header_id|>assistant<|end_header_id|>\\n\\n' + message['content'] + '<|eot_id|>' }}
+    {%- endif %}
+{%- endfor %}
+{%- if add_generation_prompt %}
+    {{- '<|start_header_id|>assistant<|end_header_id|>\\n\\n' }}
+{%- endif %}`,
+  "Mistral Instruct (v1/v2)": `{{ bos_token }}
+{% for message in messages %}
+    {% if message['role'] == 'user' %}
+        {{ '[INST] ' + message['content'] + ' [/INST]' }}
+    {% elif message['role'] == 'assistant' %}
+        {{ message['content'] + eos_token }}
+    {% endif %}
+{% endfor %}`,
+  "ChatML (Qwen/Zephyr)": `{% for message in messages %}
+{% if loop.first and message['role'] != 'system' %}
+{{ '<|im_start|>system\\nYou are a helpful assistant.<|im_end|>\\n' }}
+{% endif %}
+{{ '<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>\\n' }}
+{% endfor %}
+{% if add_generation_prompt %}
+{{ '<|im_start|>assistant\\n' }}
+{% endif %}`
+};
+
 function App() {
   const [template, setTemplate] = useState<string>(defaultTemplate);
   const [contextJson, setContextJson] = useState<string>(defaultContext);
@@ -276,11 +315,89 @@ render_template(template_str, context_dict)
     }
   }, [template, contextJson, isPyodideReady]);
 
+  const handleLoadTemplate = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const selected = e.target.value;
+    if (templateLibrary[selected]) {
+      setTemplate(templateLibrary[selected]);
+    }
+  };
+
+  const handleGenerateContext = () => {
+    if (!isPyodideReady || !pyodideRef.current) return;
+    try {
+      const pyodide = pyodideRef.current;
+      pyodide.globals.set("template_str", template);
+      const pyCode = `
+import jinja2
+from jinja2 import meta
+import json
+
+def get_undeclared_variables(template_str):
+    try:
+        env = jinja2.Environment()
+        ast = env.parse(template_str)
+        variables = meta.find_undeclared_variables(ast)
+        
+        ctx = {}
+        for v in variables:
+            if v == 'messages':
+                ctx[v] = [
+                    {"role": "system", "content": "You are a helpful assistant."},
+                    {"role": "user", "content": "Hello! How are you?"}
+                ]
+            elif v == 'tools' or v == 'custom_tools':
+                ctx[v] = []
+            elif v == 'add_generation_prompt' or v == 'add_vision_id':
+                ctx[v] = True
+            elif v == 'bos_token':
+                ctx[v] = "<|begin_of_text|>"
+            elif v == 'eos_token':
+                ctx[v] = "<|end_of_text|>"
+            elif v == 'raise_exception':
+                pass # Function, skip
+            else:
+                ctx[v] = f"[{v}]"
+        return {"success": True, "result": json.dumps(ctx, indent=2)}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+get_undeclared_variables(template_str)
+      `;
+      const resDict = pyodide.runPython(pyCode);
+      const resObj = resDict.toJs();
+      
+      if (resObj.get("success")) {
+        let newCtxStr = resObj.get("result");
+        try {
+          const currentCtx = JSON.parse(contextJson);
+          const newCtx = JSON.parse(newCtxStr);
+          for (const key in newCtx) {
+             if (currentCtx[key] !== undefined) {
+                 newCtx[key] = currentCtx[key];
+             }
+          }
+          newCtxStr = JSON.stringify(newCtx, null, 2);
+        } catch(e) {}
+        setContextJson(newCtxStr);
+      } else {
+        setError("Context Gen Error: " + resObj.get("error"));
+      }
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
   return (
     <div className={`app-container theme-${theme}`}>
       <header className="header">
         <h1>RTJinja Viewer</h1>
         <div className="controls">
+          <select onChange={handleLoadTemplate} className="theme-select">
+            <option value="">-- Load Template --</option>
+            {Object.keys(templateLibrary).map(key => (
+              <option key={key} value={key}>{key}</option>
+            ))}
+          </select>
           <select 
             value={theme} 
             onChange={(e) => setTheme(e.target.value)} 
@@ -310,7 +427,12 @@ render_template(template_str, context_dict)
         </div>
         
         <div className="editor-pane">
-          <div className="pane-header">Context (JSON)</div>
+          <div className="pane-header context-header">
+            <span>Context (JSON)</span>
+            <button onClick={handleGenerateContext} className="action-btn" disabled={!isPyodideReady}>
+              Auto-Gen Context
+            </button>
+          </div>
           <Editor
             height="calc(100vh - 120px)"
             defaultLanguage="json"

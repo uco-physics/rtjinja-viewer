@@ -173,7 +173,16 @@ const defaultContext = `{
     },
     {
       "role": "user",
-      "content": "Hello! How are you?"
+      "content": [
+        {
+          "type": "text",
+          "text": "What is in this image?"
+        },
+        {
+          "type": "image",
+          "image_url": "https://example.com/image.png"
+        }
+      ]
     }
   ],
   "tools": [],
@@ -235,6 +244,7 @@ function App() {
   const [contextJson, setContextJson] = useState<string>(defaultContext);
   const [output, setOutput] = useState<string>("");
   const [error, setError] = useState<string>("");
+  const [warning, setWarning] = useState<string>("");
   const [isPyodideReady, setIsPyodideReady] = useState<boolean>(false);
   const [theme, setTheme] = useState<string>("vs-dark");
   const pyodideRef = useRef<any>(null);
@@ -269,6 +279,7 @@ function App() {
 
     try {
       setError("");
+      setWarning("");
       
       let contextObj = {};
       try {
@@ -283,6 +294,7 @@ function App() {
       
       const pyCode = `
 import jinja2
+import copy
 
 def render_template(template_str, context_dict):
     try:
@@ -294,8 +306,30 @@ def render_template(template_str, context_dict):
         
         tmpl = env.from_string(template_str)
         ctx = context_dict.to_py() if hasattr(context_dict, 'to_py') else context_dict
-        result = tmpl.render(**ctx)
-        return {"success": True, "result": result}
+        
+        try:
+            result = tmpl.render(**ctx)
+            return {"success": True, "result": result, "warning": ""}
+        except TypeError as e:
+            if "concatenate" in str(e).lower() or "concat" in str(e).lower():
+                # Fallback: Stringify multimodal content for text-only templates
+                fallback_ctx = copy.deepcopy(ctx)
+                modified = False
+                for msg in fallback_ctx.get("messages", []):
+                    if isinstance(msg.get("content"), list):
+                        text_parts = [item.get("text", "") for item in msg["content"] if isinstance(item, dict) and "text" in item]
+                        msg["content"] = "\\n".join(text_parts)
+                        modified = True
+                
+                if modified:
+                    result = tmpl.render(**fallback_ctx)
+                    return {
+                        "success": True, 
+                        "result": result, 
+                        "warning": "Template does not support multimodal arrays. Automatically converted to text."
+                    }
+            raise e
+            
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -307,8 +341,10 @@ render_template(template_str, context_dict)
       
       if (resObj.get("success")) {
         setOutput(resObj.get("result"));
+        setWarning(resObj.get("warning") || "");
       } else {
         setError("Jinja2 Error: " + resObj.get("error"));
+        setWarning("");
       }
       
     } catch (e: any) {
@@ -446,6 +482,11 @@ get_undeclared_variables(template_str)
         
         <div className="output-pane">
           <div className="pane-header">Rendered Output</div>
+          {warning && (
+            <div className="warning-message">
+              ⚠️ {warning}
+            </div>
+          )}
           <div className="output-content">
             {error ? (
               <div className="error-message">{error}</div>

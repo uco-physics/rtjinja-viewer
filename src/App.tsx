@@ -173,16 +173,7 @@ const defaultContext = `{
     },
     {
       "role": "user",
-      "content": [
-        {
-          "type": "text",
-          "text": "What is in this image?"
-        },
-        {
-          "type": "image",
-          "image_url": "https://example.com/image.png"
-        }
-      ]
+      "content": "Hello! How are you?"
     }
   ],
   "tools": [],

@@ -246,7 +246,7 @@ function App() {
   const [error, setError] = useState<string>("");
   const [warning, setWarning] = useState<string>("");
   const [isPyodideReady, setIsPyodideReady] = useState<boolean>(false);
-  const [theme, setTheme] = useState<string>("vs-dark");
+  const [theme, setTheme] = useState<string>("light");
   const pyodideRef = useRef<any>(null);
 
   useEffect(() => {
@@ -307,28 +307,68 @@ def render_template(template_str, context_dict):
         tmpl = env.from_string(template_str)
         ctx = context_dict.to_py() if hasattr(context_dict, 'to_py') else context_dict
         
-        try:
-            result = tmpl.render(**ctx)
-            return {"success": True, "result": result, "warning": ""}
-        except TypeError as e:
-            if "concatenate" in str(e).lower() or "concat" in str(e).lower():
-                # Fallback: Stringify multimodal content for text-only templates
-                fallback_ctx = copy.deepcopy(ctx)
+        warning_msgs = []
+        max_retries = 3
+        
+        for attempt in range(max_retries):
+            try:
+                result = tmpl.render(**ctx)
+                warning = " | ".join(warning_msgs) if warning_msgs else ""
+                return {"success": True, "result": result, "warning": warning}
+            except Exception as e:
+                err_str = str(e).lower()
                 modified = False
-                for msg in fallback_ctx.get("messages", []):
-                    if isinstance(msg.get("content"), list):
-                        text_parts = [item.get("text", "") for item in msg["content"] if isinstance(item, dict) and "text" in item]
-                        msg["content"] = "\\n".join(text_parts)
-                        modified = True
                 
-                if modified:
-                    result = tmpl.render(**fallback_ctx)
-                    return {
-                        "success": True, 
-                        "result": result, 
-                        "warning": "Template does not support multimodal arrays. Automatically converted to text."
-                    }
-            raise e
+                # Fix multimodal array string concatenation
+                if isinstance(e, TypeError) and ("concatenate" in err_str or "concat" in err_str):
+                    for msg in ctx.get("messages", []):
+                        if isinstance(msg.get("content"), list):
+                            text_parts = [item.get("text", "") for item in msg["content"] if isinstance(item, dict) and "text" in item]
+                            msg["content"] = "\\n".join(text_parts)
+                            modified = True
+                    if modified:
+                        warning_msgs.append("Converted multimodal arrays to text")
+                
+                # Fix System role not supported (e.g. Gemma)
+                elif "system role not supported" in err_str or "system message" in err_str:
+                    msgs = ctx.get("messages", [])
+                    if msgs and msgs[0].get("role") == "system":
+                        sys_content = msgs[0].get("content", "")
+                        if isinstance(sys_content, list):
+                            sys_content = "\\n".join([item.get("text", "") for item in sys_content if isinstance(item, dict) and "text" in item])
+                        ctx["messages"] = msgs[1:]
+                        if ctx["messages"] and ctx["messages"][0].get("role") == "user":
+                            old_content = ctx["messages"][0].get("content", "")
+                            if isinstance(old_content, list):
+                                old_content.insert(0, {"type": "text", "text": sys_content + "\\n\\n"})
+                            else:
+                                ctx["messages"][0]["content"] = f"{sys_content}\\n\\n{old_content}"
+                        modified = True
+                        warning_msgs.append("System role removed/merged to user")
+
+                # Fix Conversation roles must alternate (e.g. Gemma)
+                elif "alternate" in err_str:
+                    msgs = ctx.get("messages", [])
+                    new_msgs = []
+                    for msg in msgs:
+                        if not new_msgs:
+                            new_msgs.append(msg)
+                        elif new_msgs[-1]["role"] == msg.get("role"):
+                            old_content = new_msgs[-1]["content"]
+                            new_content = msg.get("content", "")
+                            if isinstance(old_content, str) and isinstance(new_content, str):
+                                new_msgs[-1]["content"] = old_content + "\\n\\n" + new_content
+                            modified = True
+                        else:
+                            new_msgs.append(msg)
+                    if modified:
+                        ctx["messages"] = new_msgs
+                        warning_msgs.append("Merged consecutive identical roles")
+
+                if not modified:
+                    raise e
+                    
+        return {"success": False, "error": "Max fallbacks reached. Last error: " + str(e)}
             
     except Exception as e:
         return {"success": False, "error": str(e)}

@@ -196,6 +196,7 @@ function App() {
   const [output, setOutput] = useState<string>("");
   const [error, setError] = useState<string>("");
   const [isPyodideReady, setIsPyodideReady] = useState<boolean>(false);
+  const [theme, setTheme] = useState<string>("vs-dark");
   const pyodideRef = useRef<any>(null);
 
   useEffect(() => {
@@ -276,11 +277,22 @@ render_template(template_str, context_dict)
   }, [template, contextJson, isPyodideReady]);
 
   return (
-    <div className="app-container">
+    <div className={`app-container theme-${theme}`}>
       <header className="header">
         <h1>RTJinja Viewer</h1>
-        <div className="status">
-          {isPyodideReady ? <span className="ready">Pyodide Ready</span> : <span className="loading">Loading Pyodide & Jinja2...</span>}
+        <div className="controls">
+          <select 
+            value={theme} 
+            onChange={(e) => setTheme(e.target.value)} 
+            className="theme-select"
+          >
+            <option value="vs-dark">Dark</option>
+            <option value="light">Light</option>
+            <option value="hc-black">High Contrast</option>
+          </select>
+          <div className="status">
+            {isPyodideReady ? <span className="ready">Pyodide Ready</span> : <span className="loading">Loading Pyodide & Jinja2...</span>}
+          </div>
         </div>
       </header>
       
@@ -292,7 +304,7 @@ render_template(template_str, context_dict)
             defaultLanguage="twig"
             value={template}
             onChange={(val) => setTemplate(val || "")}
-            theme="vs-dark"
+            theme={theme}
             options={{ minimap: { enabled: false }, fontSize: 14 }}
           />
         </div>
@@ -304,7 +316,7 @@ render_template(template_str, context_dict)
             defaultLanguage="json"
             value={contextJson}
             onChange={(val) => setContextJson(val || "")}
-            theme="vs-dark"
+            theme={theme}
             options={{ minimap: { enabled: false }, fontSize: 14 }}
           />
         </div>
